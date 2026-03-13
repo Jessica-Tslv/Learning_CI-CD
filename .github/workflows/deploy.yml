@@ -1,40 +1,60 @@
-- name: Build and run on EC2
-  uses: appleboy/ssh-action@v1.0.3
-  with:
-    host: ${{ secrets.EC2_HOST }}
-    username: "ec2-user"
-    port: 22
-    key: ${{ secrets.EC2_SSH_KEY }}
-    script: |
-      set -euo pipefail
-      cd ~/message-server
+name: Deploy to EC2
 
-      echo "Building image"
-      docker build --pull -t message-server:latest .
+on:
+  push:
+    branches: [ main ]
 
-      echo "Stopping existing container"
-      docker stop message-server || true
-      docker rm message-server || true
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment: prod
 
-      echo "Checking if port 5002 is already used"
-      PORT_CONTAINER=$(docker ps -q --filter "publish=5002")
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
 
-      if [ -n "$PORT_CONTAINER" ]; then
-        echo "Port 5002 is used by container $PORT_CONTAINER"
-        docker stop $PORT_CONTAINER
-        docker rm $PORT_CONTAINER
-      fi
+      - name: Copy app to EC2
+        uses: appleboy/scp-action@v0.1.4
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          port: 22
+          key: ${{ secrets.EC2_SSH_KEY }}
+          source: "./Dockerfile, ./app.py, ./requirements.txt"
+          target: ~/message-server
 
-      docker image prune -f || true
+      - name: Build and run on EC2
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          port: 22
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -euo pipefail
+            cd ~/message-server
 
-      echo "Starting new container"
-      docker run -d \
-        --name message-server \
-        --restart unless-stopped \
-        -p 5002:5002 \
-        -e APP_ENV=PRODUCTION \
-        -e POSTGRES_USER='${{ secrets.POSTGRES_USER }}' \
-        -e POSTGRES_PASSWORD='${{ secrets.POSTGRES_PASSWORD }}' \
-        -e POSTGRES_HOST='${{ secrets.POSTGRES_HOST }}' \
-        -e POSTGRES_DB='postgres' \
-        message-server:latest
+            docker build --pull -t message-server:latest .
+
+            docker stop message-server || true
+            docker rm message-server || true
+
+            PORT_CONTAINER=$(docker ps -q --filter "publish=5002")
+
+            if [ -n "$PORT_CONTAINER" ]; then
+              docker stop $PORT_CONTAINER
+              docker rm $PORT_CONTAINER
+            fi
+
+            docker image prune -f || true
+
+            docker run -d \
+              --name message-server \
+              --restart unless-stopped \
+              -p 5002:5002 \
+              -e APP_ENV=PRODUCTION \
+              -e POSTGRES_USER='${{ secrets.POSTGRES_USER }}' \
+              -e POSTGRES_PASSWORD='${{ secrets.POSTGRES_PASSWORD }}' \
+              -e POSTGRES_HOST='${{ secrets.POSTGRES_HOST }}' \
+              -e POSTGRES_DB='postgres' \
+              message-server:latest
